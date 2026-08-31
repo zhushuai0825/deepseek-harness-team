@@ -3,14 +3,15 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  indexSubagentDescendants, type SessionId, type SessionListState, type SessionProjectionMap,
-  type SessionSummary, type SubagentAddress, type SubagentCatalogSnapshot,
+  indexSubagentDescendants, type ObservableSnapshot, type SessionId, type SessionListState,
+  type SessionProjectionMap, type SessionSummary, type SubagentAddress, type SubagentCatalogSnapshot,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import {
   IconChevronDownOutline14, IconChevronRightOutline14, IconRefreshOutline14, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import { NS } from './locales.ts'
+import type { TeamChromeState } from './TeamTabStrip.tsx'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-subagent/client'
 import type {} from '@deepseek-ai/dsh-token-meter/client'
@@ -21,6 +22,7 @@ type Catalogs = SessionListState['subagentsByParent']
 
 /** Business actions supplied by the slot registration. */
 export interface SubagentCatalogInjected {
+  hooks: { teamChrome: ObservableSnapshot<TeamChromeState> }
   openChild: (address: SubagentAddress) => void
   refresh: (parentSessionId: SessionId) => void
   setCatalogOpen: (parentSessionId: SessionId, open: boolean) => void
@@ -28,7 +30,9 @@ export interface SubagentCatalogInjected {
 
 /** Full props for the session-header lineage renderer. */
 export type SubagentHeaderLineageProps =
-  PropsRuntime<'conversation.session.header.lineage'> & SubagentCatalogInjected & PropsLocale<typeof NS>
+  PropsRuntime<'conversation.session.header.lineage'>
+  & InjectFace<SubagentCatalogInjected>
+  & PropsLocale<typeof NS>
 
 interface CatalogRowsProps {
   parentSessionId: SessionId
@@ -433,12 +437,15 @@ function CatalogRows({
   )
 }
 
-interface CatalogDropdownSharedProps extends SubagentCatalogInjected {
+interface CatalogDropdownSharedProps {
   /** Session whose direct catalog roots the tree. */
   rootSessionId: SessionId
   /** Whether an ordinary title needs a breadcrumb separator before its count. */
   separator?: boolean
   useSessions: SubagentHeaderLineageProps['useSessions']
+  openChild: SubagentCatalogInjected['openChild']
+  refresh: SubagentCatalogInjected['refresh']
+  setCatalogOpen: SubagentCatalogInjected['setCatalogOpen']
   t: TranslateNS<typeof NS>
 }
 
@@ -811,14 +818,18 @@ function CatalogDropdown({
  */
 export function SubagentHeaderLineage({
   lineageSessionId, displayTitle, openTitle,
-  useSessions, openChild, refresh, setCatalogOpen, t,
+  useSessions, useTeamChrome, openChild, refresh, setCatalogOpen, t,
 }: SubagentHeaderLineageProps) {
   const parentId = useSessions((state) => {
     const summary = state.byId[lineageSessionId]
     return summary?.origin === 'subagent' ? summary.parentId : undefined
   })
+  const hideHeaderCatalog = useTeamChrome(state => state.hideHeaderCatalog)
   const shared = { useSessions, openChild, refresh, setCatalogOpen, t }
+  // Bottom team tabs own Lead ↔ teammate switching; keep the legacy count
+  // dropdown only when that strip is not mounted for this team.
   if (parentId === undefined) {
+    if (hideHeaderCatalog) return null
     return (
       <CatalogDropdown
         key={lineageSessionId}

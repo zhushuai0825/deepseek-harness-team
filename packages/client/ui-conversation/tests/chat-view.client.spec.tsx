@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import type {
   AssistantMessageNode, CommandNode, CompactionSummaryNode, ConversationNode, ConversationSnapshot,
   ModelRetryNode, RunningToolCall, SessionId, SessionListState, ToolCallBlock, ToolResultNode, TurnErrorNode,
@@ -443,6 +443,40 @@ describe('ChatView', () => {
         'fixture:user:1', 'fixture:assistant:2',
         'fixture:tool:a', 'call:a', 'fixture:tool:b', 'call:b',
       ])
+  })
+
+  it('keeps ordinary nodes when a flow slot is registered but overall mode is off', () => {
+    const teamFlowChrome = createSnapshotStore({ overallLeadId: null })
+    const h = makeHarness({ nodes: [user(1, 'member transcript')] })
+    const baseRenderSlot = h.props.renderSlot as (
+      key: string,
+      owner: object,
+      opts?: { fallback?: React.ReactNode },
+    ) => ReactNode
+    const renderSlot = ((key: string, owner: object, opts?: { fallback?: React.ReactNode }) => {
+      if (key === 'conversation.chat.flow') return <div data-testid="flow-slot" />
+      return baseRenderSlot(key, owner, opts)
+    }) as ChatViewSlotProps['renderSlot']
+    const view = render(<h.ChatView {...h.props} renderSlot={renderSlot} teamFlowChrome={teamFlowChrome} />)
+    expect(view.getByText('member transcript')).toBeTruthy()
+    expect(view.queryByTestId('flow-slot')).toBeNull()
+  })
+
+  it('replaces the node list when overall mode is active for this session', () => {
+    const teamFlowChrome = createSnapshotStore({ overallLeadId: SID })
+    const h = makeHarness({ nodes: [user(1, 'hidden while overall')] })
+    const baseRenderSlot = h.props.renderSlot as (
+      key: string,
+      owner: object,
+      opts?: { fallback?: React.ReactNode },
+    ) => ReactNode
+    const renderSlot = ((key: string, owner: object, opts?: { fallback?: React.ReactNode }) => {
+      if (key === 'conversation.chat.flow') return <div data-testid="flow-slot" />
+      return baseRenderSlot(key, owner, opts)
+    }) as ChatViewSlotProps['renderSlot']
+    const view = render(<h.ChatView {...h.props} renderSlot={renderSlot} teamFlowChrome={teamFlowChrome} />)
+    expect(view.getByTestId('flow-slot')).toBeTruthy()
+    expect(view.queryByText('hidden while overall')).toBeNull()
   })
 
   it('renders Host-pending steering at the flow tail and hands off to the durable node', () => {
@@ -959,13 +993,14 @@ describe('ChatView', () => {
       return opts?.fallback ?? null
     })
     render(<h.ChatView {...h.props} />)
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatchObject({
+    const nodeCalls = calls.filter(call => call.key === 'conversation.chat.node')
+    expect(nodeCalls).toHaveLength(1)
+    expect(nodeCalls[0]).toMatchObject({
       key: 'conversation.chat.node',
       owner: { node: { kind: 'tool-call' }, selectedCallId: undefined },
       entryKey: 'tool-call',
     })
-    const owner = calls[0]?.owner as RoutedChatNodeOwner
+    const owner = nodeCalls[0]?.owner as RoutedChatNodeOwner
     expect((owner.node.data as { readonly root: ToolCallBlock }).root).toBe(block)
     expect(owner.openFile).not.toBe(h.openFile)
     owner.openFile('src/a.ts')

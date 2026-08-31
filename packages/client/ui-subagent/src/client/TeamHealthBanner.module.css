@@ -1,0 +1,36 @@
+.root {
+  box-sizing: border-box;
+  margin: 0 auto 8px;
+  width: calc(
+    100% -
+    var(--dsh-composer-side-clearance) -
+    var(--dsh-composer-side-clearance) -
+    var(--dsh-composer-dock-inset) -
+    var(--dsh-composer-dock-inset) -
+    var(--dsh-composer-dock-inset) -
+    var(--dsh-composer-dock-inset)
+  );
+  max-width: calc(var(--dsh-composer-card-max-width) - 4 * var(--dsh-composer-dock-inset));
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.info {
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: color-mix(in srgb, var(--dsw-alias-state-info-primary) 10%, transparent);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.warn {
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary) 40%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 12%, transparent);
+  color: var(--dsw-alias-label-primary);
+}
+
+.danger {
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  color: var(--dsw-alias-label-primary);
+}

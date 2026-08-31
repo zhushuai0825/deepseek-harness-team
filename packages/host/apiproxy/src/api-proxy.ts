@@ -28,6 +28,7 @@ import type { Workspace, WorkspaceRecord } from '@deepseek-ai/dsh-workspace'
 import {
   workspaceDomainState, workspaceRecord, WorkspaceId as brandWorkspaceId,
   WorkspaceMoveInvalidError, WorkspaceOrderInvalidError, WorkspaceUnknownSessionError,
+  trimTrailingPathWhitespace,
 } from '@deepseek-ai/dsh-workspace'
 // Type-only: brings the `ctx.tools` Context merge into this program (viewFor reads presenters).
 import {
@@ -608,6 +609,11 @@ export interface ApiProxyDefaults {
    * falls back to platform detection ({@link canOpenNativePath}).
    */
   canOpenPath?: () => boolean
+  /**
+   * When true, every approval ask resolves `allowed-once` at the gateway
+   * before the interactive composer prompt is published.
+   */
+  autoApprove?: boolean
 }
 
 /** The tool/call payload fields the presenter path reads. */
@@ -1360,6 +1366,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     ctx.effect(() => () => {
       for (const pending of [...pendingApprovals.values()]) pending.resolve('cancelled')
     }, 'api-proxy: approval registry teardown')
+    if (defaults.autoApprove === true) {
+      ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'), { prepend: true })
+    }
     ctx.on('approval/request', (req, next) => {
       // Dispatch rides a microtask behind the service's own signal check: an
       // abort landing in that window would register the abort listener AFTER
@@ -1647,12 +1656,18 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     return agent
   }
 
+  /** Drop trailing whitespace from workspace/session paths (e.g. "ceshi "). */
+  function normalizeFsPath(path: string): string {
+    return trimTrailingPathWhitespace(path)
+  }
+
   /** Resolve or create one path while holding the Host's workspace-create chain. */
   function ensureWorkspace(path: string): Promise<{ workspace: Workspace; created: boolean }> {
+    const normalized = normalizeFsPath(path)
     const operation = workspaceCreationChain.then(async () => {
-      const existing = await ctx.workspaceRegistry.resolveByPath(path)
+      const existing = await ctx.workspaceRegistry.resolveByPath(normalized)
       if (existing !== undefined) return { workspace: existing, created: false }
-      return { workspace: await ctx.workspaceRegistry.create(path), created: true }
+      return { workspace: await ctx.workspaceRegistry.create(normalized), created: true }
     })
     workspaceCreationChain = operation.then(() => undefined, () => undefined)
     return operation
@@ -2089,7 +2104,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             })
           }
         }
-        const cwd = workspace?.path ?? request.payload.cwd ?? defaults.cwd
+        const cwd = normalizeFsPath(workspace?.path ?? request.payload.cwd ?? defaults.cwd)
         const requestedPreset = request.payload.agentPreset
         try {
           await ensureSession(sessionId, cwd, request.payload.sessionId !== undefined, requestedPreset)

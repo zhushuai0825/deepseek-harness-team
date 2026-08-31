@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -45,6 +45,10 @@ async function setup(
 ) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
+  const workdir = mkdtempSync(join(tmpdir(), 'dsh-team-wd-'))
+  roots.push(workdir)
+  mkdirSync(join(workdir, 'src'), { recursive: true })
+  writeFileSync(join(workdir, 'src/.gitkeep'), '')
   const storageRoot = mkdtempSync(join(tmpdir(), 'dsh-team-'))
   roots.push(storageRoot)
   await ctx.plugin(JsonlSessionPersistence, { root: storageRoot })
@@ -55,8 +59,8 @@ async function setup(
   const teamFiber = await ctx.plugin(TeamService, config)
   const adapter = new MockAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
-  const lead = ctx.agentLoop.create(SessionId('lead'), { provider: 'mock', model: 'mock' })
-  return { ctx, lead, adapter, storageRoot, teamFiber }
+  const lead = ctx.agentLoop.create(SessionId('lead'), { provider: 'mock', model: 'mock' }, { cwd: workdir })
+  return { ctx, lead, adapter, storageRoot, teamFiber, workdir }
 }
 
 function content(text: string) {
@@ -676,13 +680,18 @@ describe('Team shared task DAG', () => {
     })
     expect(() => ctx.agentTeams.getTask(lead, TeamTaskId('missing')))
       .toThrow(expect.objectContaining({ code: 'TEAM_TASK_NOT_FOUND' }))
-    for (const action of ['release', 'complete', 'reopen'] as const) {
+    for (const action of ['release', 'reopen'] as const) {
       await expect(ctx.agentTeams.updateTask(lead, {
         taskId: blocker.id,
         expectedRevision: blocker.revision,
         action,
       })).rejects.toMatchObject({ code: 'TEAM_TASK_INVALID_TRANSITION' })
     }
+    await expect(ctx.agentTeams.updateTask(lead, {
+      taskId: blocker.id,
+      expectedRevision: blocker.revision,
+      action: 'complete',
+    })).rejects.toMatchObject({ code: 'TEAM_LEAD_COMPLETE_FORBIDDEN' })
     await expect(ctx.agentTeams.updateTask(lead, {
       taskId: blocker.id,
       expectedRevision: blocker.revision,
@@ -755,6 +764,37 @@ describe('Team shared task DAG', () => {
     await waitNoAgent(ctx, owner.id)
   })
 
+  it('forbids Lead claim/complete on scoped teammate tasks', async () => {
+    const { ctx, lead } = await setup(['hang'])
+    const started = await spawn(ctx, lead, 'designer')
+    const designer = await waitRunning(ctx, started.member.id)
+    const task = await ctx.agentTeams.createTask(lead, {
+      subject: 'docs',
+      description: 'write docs',
+      writeScopes: ['docs'],
+    })
+    await expect(ctx.agentTeams.updateTask(lead, {
+      taskId: task.id,
+      expectedRevision: task.revision,
+      action: 'claim',
+    })).rejects.toMatchObject({ code: 'TEAM_LEAD_SCOPE_CLAIM_FORBIDDEN' })
+
+    const assigned = await ctx.agentTeams.updateTask(lead, {
+      taskId: task.id,
+      expectedRevision: task.revision,
+      action: 'reassign',
+      owner: 'designer',
+    })
+    await expect(ctx.agentTeams.updateTask(lead, {
+      taskId: task.id,
+      expectedRevision: assigned.revision,
+      action: 'complete',
+    })).rejects.toMatchObject({ code: 'TEAM_LEAD_COMPLETE_FORBIDDEN' })
+
+    ctx.agentTeams.interrupt(lead, 'designer')
+    await waitNoAgent(ctx, designer.id)
+  })
+
   it('covers partial edits, Lead ownership, unassignment, and blocked reassignment', async () => {
     const { ctx, lead } = await setup(['hang'])
     const started = await spawn(ctx, lead, 'editor')
@@ -819,13 +859,13 @@ describe('Team shared task DAG', () => {
       subject: 'disjoint scope', description: 'disjoint scope', writeScopes: ['docs'],
     })
     await ctx.agentTeams.updateTask(lead, {
-      taskId: broad.id, expectedRevision: broad.revision, action: 'claim',
+      taskId: broad.id, expectedRevision: broad.revision, action: 'reassign', owner: 'editor',
     })
     await ctx.agentTeams.updateTask(lead, {
-      taskId: narrow.id, expectedRevision: narrow.revision, action: 'claim',
+      taskId: narrow.id, expectedRevision: narrow.revision, action: 'reassign', owner: 'editor',
     })
     await ctx.agentTeams.updateTask(lead, {
-      taskId: disjoint.id, expectedRevision: disjoint.revision, action: 'claim',
+      taskId: disjoint.id, expectedRevision: disjoint.revision, action: 'reassign', owner: 'editor',
     })
     expect(ctx.agentTeams.getTask(lead, broad.id).writeScopeWarnings)
       .toEqual([`write scopes overlap with ${narrow.id}`])
@@ -1418,7 +1458,7 @@ describe('Team mailbox and waiting', () => {
     await ctx.subagents.startContinuable({
       childId,
       provider: 'spawn',
-      label: member.description,
+      label: member.name,
       request: { prompt: content('failed child task'), parent: lead },
       signal: SIGNAL,
     })

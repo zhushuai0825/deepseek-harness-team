@@ -135,7 +135,17 @@ export class WorkspaceEntity implements Workspace {
           + `its cwd '${header.cwd}' is not a directory`,
         )
       }
-      if (cwd !== this.record.path) {
+      let workspacePath: string
+      try {
+        workspacePath = await realpathNormalize(this.record.path)
+      } catch (error) {
+        throw new Error(
+          `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
+          + 'workspace path does not resolve',
+          { cause: error },
+        )
+      }
+      if (cwd !== workspacePath) {
         throw new Error(
           `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
           + `its cwd resolves to '${cwd}'`,

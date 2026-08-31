@@ -125,11 +125,16 @@ export interface ChildComposition {
   readonly persona?: string | undefined
   /** Per-child tool scoping. */
   readonly toolFilter?: ToolRestriction | undefined
+  /**
+   * Optional override for the fixed delegation-scope system-prompt context.
+   * Agent Teams peers pass {@link TEAM_PEER_DELEGATION_CONTEXT}.
+   */
+  readonly delegationContext?: string | undefined
 }
 
 /**
- * Model-facing delegation-scope statement for every in-process child. A
- * runtime-context contribution rather than a system-prompt section, so the
+ * Model-facing delegation-scope statement for ordinary in-process delegates.
+ * A runtime-context contribution rather than a system-prompt section, so the
  * deployment's system prompt stays uniform across parents and children.
  */
 export const SUBAGENT_DELEGATION_CONTEXT
@@ -137,6 +142,16 @@ export const SUBAGENT_DELEGATION_CONTEXT
     + 'widened from inside this session — operations that require approval are rejected automatically. '
     + 'When the task needs access beyond that scope, do not retry the denied operation; state the '
     + 'limitation in your reply so the delegating agent can handle it.'
+
+/**
+ * Model-facing statement for Agent Teams peers (Lead-spawned teammates).
+ * Peers share the Lead workspace and keep an askable approval policy.
+ */
+export const TEAM_PEER_DELEGATION_CONTEXT
+  = 'You are an Agent Teams teammate sharing the Lead\'s working directory. Prefer read/edit/write under '
+    + 'that shared workspace for your assigned writeScopes. Do not escalate to danger-full-access to '
+    + 'bypass denials — if a write or mkdir is denied, followup_task the Lead with the exact path and '
+    + 'error and stop retrying. Own your scoped files; do not leave implementation for the Lead to backfill.'
 
 /**
  * Compose one child inside its creation window: join its parent's preset,
@@ -167,7 +182,11 @@ export function applyChildComposition(
 ): void {
   childCtx.get('agentPresets')?.composeFrom(childCtx, parent.ctx)
   // Order 120: after the sandbox:policy (110) and approval:policy (115) sentences.
-  childCtx.systemPrompt.context({ name: 'subagent:delegation', order: 120, text: SUBAGENT_DELEGATION_CONTEXT })
+  childCtx.systemPrompt.context({
+    name: 'subagent:delegation',
+    order: 120,
+    text: composition.delegationContext ?? SUBAGENT_DELEGATION_CONTEXT,
+  })
   if (composition.persona !== undefined) {
     childCtx.systemPrompt.section({ name: 'deployment:persona', order: 0, text: composition.persona })
   }
@@ -176,30 +195,54 @@ export function applyChildComposition(
 
 /** Policy seeded onto a child session's log at the delegation boundary. */
 export interface DelegatedPolicyOverrides {
-  /** The parent session's explicit sandbox-mode override, or `undefined` without one. */
+  /** Sandbox mode seeded on the child, or `undefined` without a policy service. */
   readonly sandboxMode: SandboxMode | undefined
   /**
-   * `'never'` whenever the approval capability is composed, `undefined`
-   * otherwise: a delegated child acts only within the sandbox scope fixed at
-   * delegation, so its asks are rejected deterministically.
+   * Ordinary delegates pin `'never'`. Agent Teams peers inherit the Lead's
+   * override or `'ask'` so shared-workspace writes can still prompt the user.
+   * Absent when the approval capability is not composed.
    */
-  readonly approvalPolicy: 'never' | undefined
+  readonly approvalPolicy: 'ask' | 'never' | undefined
+}
+
+/** Options for {@link captureDelegatedPolicyOverrides}. */
+export interface CaptureDelegatedPolicyOptions {
+  /**
+   * Agent Teams peers: share the Lead's effective sandbox mode and keep an
+   * askable approval policy instead of pinning `never`.
+   */
+  readonly peerCollaboration?: boolean
 }
 
 /**
  * Capture the policy to seed into one delegation. Call synchronously before
  * the child start's first await: a later parent switch belongs to the
- * parent's future, not to this child. Only the parent session's explicit
- * sandbox override is captured — never deployment defaults or one-shot
- * grants — and the approval policy is pinned to `'never'` regardless of the
- * parent's own policy.
+ * parent's future, not to this child.
+ *
+ * Ordinary delegates copy only an explicit parent sandbox override and pin
+ * approval to `'never'`. Team peers lock to the Lead's effective sandbox mode
+ * and inherit askable approval so they can write the shared workspace.
  * @param parent - the delegating parent agent.
- * @returns the sandbox override (or `undefined` without one) and the approval pin.
+ * @param options - optional Team peer collaboration mode.
+ * @returns the sandbox mode and approval policy to append on the child log.
  */
-export function captureDelegatedPolicyOverrides(parent: Agent): DelegatedPolicyOverrides {
+export function captureDelegatedPolicyOverrides(
+  parent: Agent,
+  options?: CaptureDelegatedPolicyOptions,
+): DelegatedPolicyOverrides {
+  const sandbox = parent.ctx.get('sandboxPolicy')
+  const approval = parent.ctx.get('approval')
+  if (options?.peerCollaboration === true) {
+    return {
+      sandboxMode: sandbox?.resolve({ session: parent.session }).mode,
+      approvalPolicy: approval === undefined
+        ? undefined
+        : (approval.overrideOf(parent.session) ?? 'ask'),
+    }
+  }
   return {
-    sandboxMode: parent.ctx.get('sandboxPolicy')?.overrideOf(parent.session),
-    approvalPolicy: parent.ctx.get('approval') === undefined ? undefined : 'never',
+    sandboxMode: sandbox?.overrideOf(parent.session),
+    approvalPolicy: approval === undefined ? undefined : 'never',
   }
 }
 

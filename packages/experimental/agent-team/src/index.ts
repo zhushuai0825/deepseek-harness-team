@@ -31,6 +31,7 @@ export type { TeamMembership } from './roster.ts'
 export { TeamId, TeamMessageId, TeamTaskId } from './types.ts'
 export { TeamError } from './error.ts'
 export { foldTeam } from './fold.ts'
+export { pathMatchesWriteScope, scopesOverlap, workspaceRelativePath } from './write-scope-paths.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

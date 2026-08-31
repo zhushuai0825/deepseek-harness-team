@@ -1,0 +1,3 @@
+name: 团队模式
+description: 具备标准模式的全部能力，并启用 Agent Teams：具名队友、共享任务板、成员互发消息；多角色协作时默认加载 team-peer-coordination（接口互确认用 followup_task）。
+order: 5

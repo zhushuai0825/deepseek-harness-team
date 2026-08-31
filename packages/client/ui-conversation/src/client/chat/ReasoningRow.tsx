@@ -7,14 +7,14 @@ import a11yCss from './accessibility.module.css'
 import css from './ReasoningRow.module.css'
 
 function firstLine(text: string): string {
-  const newline = text.indexOf('\n')
-  return newline === -1 ? text : text.slice(0, newline)
+  const line = text.split(/\r\n|\r|\n|\u2028|\u2029/, 1)[0] ?? text
+  return line.replace(/\s+/g, ' ').trim()
 }
 
 function latestLine(text: string): string {
-  const visible = text.trimEnd()
-  const newline = visible.lastIndexOf('\n')
-  return newline === -1 ? visible : visible.slice(newline + 1)
+  const parts = text.trimEnd().split(/\r\n|\r|\n|\u2028|\u2029/)
+  const line = parts[parts.length - 1] ?? text
+  return line.replace(/\s+/g, ' ').trim()
 }
 
 /**

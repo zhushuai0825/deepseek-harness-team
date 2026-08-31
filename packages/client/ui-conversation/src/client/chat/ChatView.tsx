@@ -13,7 +13,7 @@
 // ChatNodeSeat subscribes to one Node key, so Assistant deltas and Tool
 // lifecycle updates replace only their own row without remounting it.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ConversationTimelineSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import { Button, IconChevronDownOutline14, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatViewSlotProps, RenderMessageImages } from '../contract/slots.ts'
@@ -157,7 +157,7 @@ function TurnStatus({ startTime, t }: {
  */
 export function ChatView({
   useSession, useSessions, useStore, renderSlot, sessionId, openFile, loadOlder, loadImage, inspectCall, chatScroll, forkAt,
-  fileMentions, t,
+  fileMentions, teamFlowChrome, t,
 }: ChatViewSlotProps) {
   const order = useSession(s => s.chat.order)
   const nodeStore = useSession(s => s.chat.nodes)
@@ -215,6 +215,15 @@ export function ChatView({
     [loadImage, renderSlot],
   )
   const runningTurnStart = useMemo(() => runningTurnStartTime(timeline), [timeline])
+  const overallLeadId = useSyncExternalStore(
+    onStoreChange => teamFlowChrome?.subscribe(onStoreChange) ?? (() => {}),
+    () => teamFlowChrome?.getSnapshot().overallLeadId ?? null,
+    () => null,
+  )
+  const flowOverride = renderSlot('conversation.chat.flow', {})
+  // The flow slot is always registered once ui-subagent loads, but the merged
+  // transcript should replace the ordinary node list only in overall mode.
+  const takeover = overallLeadId === sessionId
 
   const listRef = useRef<HTMLDivElement | null>(null)
   const columnRef = useRef<HTMLDivElement | null>(null)
@@ -422,43 +431,47 @@ export function ChatView({
               {t('chat.loadError', { message: openError.message, code: openError.code })}
             </div>
           )}
-          {hasMore && (
+          {hasMore && !takeover && (
             <div className={css.older}>
               <button type="button" disabled={loadingOlder} onClick={loadOlderAnchored}>
                 {loadingOlder ? t('loading') : t('chat.loadOlder')}
               </button>
             </div>
           )}
-          {order.map(nodeKey => (
-            <ChatNodeSeat
-              key={nodeKey}
-              nodeKey={nodeKey}
-              useSession={useSession}
-              selectedCallId={selectedCallId}
-              cwd={cwd}
-              openFile={requestOpenFile}
-              inspectCall={inspectCall}
-              forkAt={forkAt}
-              renderMessageImages={renderMessageImages}
-              fileMentions={fileMentions}
-              renderSlot={renderSlot}
-              t={t}
-            />
-          ))}
-          {/* No pending placeholders: questions (ui-user-questions) and approvals
-              (ApprovalPanel) both take over the composer, so a flow card would
-              double-render the same wait. */}
-          {/* Turn-level loading signal: rides the whole running turn (first-token
-              wait, tool execution, streaming) so it never flickers per step. */}
-          {running && <TurnStatus startTime={runningTurnStart} t={t} />}
-          {pendingSteering.map(item => (
-            <PendingSteeringBubble
-              key={item.id}
-              content={item.content}
-              renderMessageImages={renderMessageImages}
-              t={t}
-            />
-          ))}
+          {takeover ? flowOverride : (
+            <>
+              {order.map(nodeKey => (
+                <ChatNodeSeat
+                  key={nodeKey}
+                  nodeKey={nodeKey}
+                  useSession={useSession}
+                  selectedCallId={selectedCallId}
+                  cwd={cwd}
+                  openFile={requestOpenFile}
+                  inspectCall={inspectCall}
+                  forkAt={forkAt}
+                  renderMessageImages={renderMessageImages}
+                  fileMentions={fileMentions}
+                  renderSlot={renderSlot}
+                  t={t}
+                />
+              ))}
+              {/* No pending placeholders: questions (ui-user-questions) and approvals
+                  (ApprovalPanel) both take over the composer, so a flow card would
+                  double-render the same wait. */}
+              {/* Turn-level loading signal: rides the whole running turn (first-token
+                  wait, tool execution, streaming) so it never flickers per step. */}
+              {running && <TurnStatus startTime={runningTurnStart} t={t} />}
+              {pendingSteering.map(item => (
+                <PendingSteeringBubble
+                  key={item.id}
+                  content={item.content}
+                  renderMessageImages={renderMessageImages}
+                  t={t}
+                />
+              ))}
+            </>
+          )}
         </div>
         {!atBottom && (
           <div className={css.toBottomSlot}>

@@ -11,6 +11,7 @@ import type {
 } from '@deepseek-ai/dsh-client-modules/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { BootPage } from './boot-page.ts'
+import { installRootInertSanity } from './root-inert-sanity.ts'
 import { getStaticModules } from './seed.ts'
 import { STATE_LABELS } from './loader-status.ts'
 import './base.css'
@@ -89,6 +90,10 @@ export class AppWebEntry {
   private async mountApp(ctx: Context): Promise<void> {
     const mounted = ctx.inject(['uiRenderer'], (scope) => {
       scope.effect(() => scope.uiRenderer.mount(this.container), 'web boot: application mount')
+      scope.effect(() => {
+        const stop = installRootInertSanity()
+        return () => stop()
+      }, 'web boot: root inert sanity')
     })
     await mounted
   }

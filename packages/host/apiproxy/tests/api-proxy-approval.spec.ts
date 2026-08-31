@@ -85,6 +85,29 @@ function answer(rpcId: RpcId, sessionId: unknown, approvalId: ApprovalRequestId,
 }
 
 describe('approval pending registry', () => {
+  it('auto-approves without publishing a requested frame when enabled', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SystemPrompt, { persona: '' })
+    await ctx.plugin(UserQuestionService)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(ApprovalService)
+    const api = createApiProxy(ctx, {
+      defaultModelSelection: () => ({ provider: 'p', model: 'm' }),
+      cwd: '/tmp',
+      autoApprove: true,
+    })
+    const abort = new AbortController()
+    const mux = openMux(api, abort)
+    const agent = agentOf(ctx)
+
+    const asked = ctx.approval.request({ agent, toolName: 'bash', reason: 'sandbox escalation' })
+    await expect(asked).resolves.toBe('allowed-once')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(mux.frames.filter(frame => frame.type === 'approval/requested')).toEqual([])
+    abort.abort()
+  })
+
   it('round-trips ask → requested frame → respond → outcome + resolved broadcast', async () => {
     const { ctx, api } = await harness()
     const abort = new AbortController()

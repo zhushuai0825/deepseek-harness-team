@@ -1,0 +1,17 @@
+# Opt-in Agent Teams host overlay for `dsh web`.
+# Mounts only the host-plane `ctx.agentTeams` service. Model-facing Team tools
+# still come from selecting the `team` agent preset in the UI.
+#
+#   dsh web --patch examples/web-agent-team/cordis.yml
+#
+# Release bundles deliberately omit this package (experimental isolation).
+
+- insert:
+    - id: agent-team
+      name: '@deepseek-ai/dsh-experimental-agent-team'
+      config:
+        maxMembers: 8
+        maxTasks: 256
+        maxPendingMessagesPerMember: 64
+        maxMessageBytes: 65536
+        disposalTimeoutMs: 5000

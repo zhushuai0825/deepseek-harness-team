@@ -160,7 +160,7 @@ describe('DeepSeekOnboardingDialog', () => {
     const h = harness()
     render(<DeepSeekOnboardingDialog {...h.props} />)
     expect(await screen.findByRole('dialog', { name: en.onboardingTitle })).toBeTruthy()
-    expect(document.getElementById('root')?.inert).toBe(true)
+    expect(rootIsInert(document.getElementById('root')!)).toBe(true)
     expect(screen.getByText(en.onboardingDescription)).toBeTruthy()
     const key = screen.getByLabelText<HTMLInputElement>(en.keyInput)
     await waitFor(() => { expect(document.activeElement).toBe(key) })
@@ -180,7 +180,7 @@ describe('DeepSeekOnboardingDialog', () => {
     expect(h.complete).not.toHaveBeenCalled()
 
     view.unmount()
-    expect(appRoot.inert).toBe(true)
+    expect(rootIsInert(appRoot)).toBe(true)
   })
 
   it('requires a non-blank key before Save and continue is available', async () => {
@@ -268,3 +268,9 @@ describe('DeepSeekOnboardingDialog', () => {
     expect(h.complete).toHaveBeenCalledOnce()
   })
 })
+
+function rootIsInert(root: HTMLElement): boolean {
+  if (root.hasAttribute('inert')) return true
+  if (typeof root.inert === 'boolean') return root.inert
+  return false
+}

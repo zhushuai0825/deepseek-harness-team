@@ -14,7 +14,7 @@
     forkProvider: fork
 ```
 
-`freshProvider` 与 `forkProvider` 选择已注册的 continuable-subagent provider。固定模型策略仅在用户明确要求 Agent Teams 或 teammate 时创建 teammate。
+`freshProvider` 与 `forkProvider` 选择已注册的 continuable-subagent provider。团队模式策略把选择该 preset 视为已开通 Agent Teams：非琐碎的多步任务应在首轮 `spawn_teammate`；仅琐碎单步问题留由 Lead 独自处理。
 
 ## 工具与权限
 
@@ -32,7 +32,7 @@
 
 #### 模型看到的内容
 
-一段稳定策略会说明确切 Team role／name／id、显式 delegation 要求、共享 cwd 行为、文件 stale-version 恢复、Bash／formatter／codegen 风险、task／write-scope 协调、quiet 与 waking 投递区别、mailbox 不重试规则，以及 Lead 必须在回答前等待。`spawn_teammate` 到 `team_task_update` 的 10 个 Team schema 只出现在 Team member scope。
+一段稳定策略会说明确切 Team role／name／id、团队模式下非琐碎任务默认组队规则、共享 cwd 行为、文件 stale-version 恢复、Bash／formatter／codegen 风险、task／write-scope 协调、quiet 与 waking 投递区别、mailbox 不重试规则，以及 Lead 必须在回答前等待。`spawn_teammate` 到 `team_task_update` 的 10 个 Team schema 只出现在 Team member scope。
 
 #### Token 影响
 
@@ -45,5 +45,5 @@ Team 插件 generation、配置、member role／name 与 schema 不变时，前�
 ## 已知限制与暂缓事项
 
 - **提示词策略只负责协调，不负责 confinement**：它无法阻止 Bash 或外部进程写入重叠文件。
-- **不会自主创建 Team**：除非用户明确要求 delegation，普通任务不会触发组队。
+- **琐碎问题仍由 Lead 独做**：选择团队模式即开通组队；单事实／单处小改仍不应 spawn。
 - **没有 Web 控制功能**：浏览器 roster 与任务板呈现不属于该 runtime 包。

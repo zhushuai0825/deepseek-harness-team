@@ -45,6 +45,7 @@ import {
   childSessionMeta,
   resolveChildAgentOptions,
   resolveChildDepth,
+  TEAM_PEER_DELEGATION_CONTEXT,
 } from './child-agent.ts'
 import type { DelegatedPolicyOverrides } from './child-agent.ts'
 import { assertSubagentMaxDepth } from './depth.ts'
@@ -127,6 +128,11 @@ export interface ContinuableStartSpec {
   readonly request: Omit<SubagentStartRequest, 'label' | 'signal' | 'outputSchema'>
   /** Caller cancellation, owning the operation only until inbox acceptance. */
   readonly signal: AbortSignal
+  /**
+   * Agent Teams peers: inherit the Lead's effective sandbox and askable
+   * approval instead of pinning `approval/policy: never`.
+   */
+  readonly peerCollaboration?: boolean
 }
 
 /** Identities returned once a continuable child accepted its initial prompt. */
@@ -430,7 +436,8 @@ export class SubagentContinuationManager {
     })
     // Capture before the first await: a later parent switch belongs to the
     // parent's future, not to this child.
-    const delegatedPolicies = captureDelegatedPolicyOverrides(parent)
+    const peerCollaboration = spec.peerCollaboration === true
+    const delegatedPolicies = captureDelegatedPolicyOverrides(parent, { peerCollaboration })
 
     const prepared = await this.host.prepareContinuable(spec.provider, {
       sessionId: childId,
@@ -461,7 +468,11 @@ export class SubagentContinuationManager {
         parent,
         create: { seed, meta: childSessionMeta(parent, childDepth, lineageSeedLength), delegatedPolicies },
         agentOptions: resolveChildAgentOptions(parent, request.agentOptions, childDepth),
-        composition: { persona: request.persona, toolFilter: request.toolFilter },
+        composition: {
+          persona: request.persona,
+          toolFilter: request.toolFilter,
+          ...peerCollaboration ? { delegationContext: TEAM_PEER_DELEGATION_CONTEXT } : {},
+        },
         signal: spec.signal,
       })
       return this.submitMaterialized(

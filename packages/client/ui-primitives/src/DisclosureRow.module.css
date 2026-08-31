@@ -11,6 +11,7 @@
   position: relative;
   overflow: hidden;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   height: 24px;
   min-width: 0;

@@ -14,6 +14,10 @@ import {
 import {
   SubagentReadOnlyComposer, type SubagentReadOnlyMatch,
 } from '../src/client/SubagentReadOnlyComposer.tsx'
+import { TeamTabStrip } from '../src/client/TeamTabStrip.tsx'
+import { TeamOverallFlow } from '../src/client/TeamOverallFlow.tsx'
+import { TeamBoardPanel } from '../src/client/TeamBoardPanel.tsx'
+import { TeamHealthBanner } from '../src/client/TeamHealthBanner.tsx'
 import { apply, inject } from '../src/client/index.ts'
 
 function summary(partial: Partial<SessionSummary> & { id: SessionId }): SessionSummary {
@@ -39,6 +43,9 @@ function sessionsWith(sessions: SessionSummary[]) {
       subscribe: () => () => {},
     },
     actionCalls,
+    open: (id: SessionId) => {
+      actionCalls.push({ method: 'open', args: [id] })
+    },
     openSubagent: (address: SubagentAddress) => {
       actionCalls.push({ method: 'openSubagent', args: [address] })
     },
@@ -59,6 +66,8 @@ async function provideSlotFaces(ctx: Context): Promise<void> {
     children: {
       'conversation.session.header.lineage': { kind: 'single', scope: 'session' },
       'conversation.composer': { kind: 'chain', scope: 'session' },
+      'conversation.input.dock': { kind: 'list', scope: 'session' },
+      'conversation.chat.flow': { kind: 'single', scope: 'session' },
     },
   } as never, () => null)
 }
@@ -89,7 +98,7 @@ const FAMILY: SessionSummary[] = [
 
 describe('apply', () => {
   it('declares the services it binds', () => {
-    expect(inject).toEqual(['sessions', 'slots', 'locale'])
+    expect(inject).toEqual(['sessions', 'slots', 'locale', 'connection'])
   })
 
   it('registers catalog actions and selects read-only subagent composers from session facts', async () => {
@@ -136,5 +145,37 @@ describe('apply', () => {
     // A RUNNING parent-offline continuable yields the default composer, whose
     // disabled input still carries the primary Stop; stopped, it takes back over.
     expect(select(owner({ address, parentAvailable: false }, true))).toBeNull()
+
+    expect(ctx.slots.entries('conversation.input.dock').map(entry => entry.options.id))
+      .toEqual(['team-health', 'team-board', 'team-tabs'])
+    expect(ctx.slots.entries('conversation.input.dock')[0]?.component).toBe(TeamHealthBanner)
+    expect(ctx.slots.entries('conversation.input.dock')[1]?.component).toBe(TeamBoardPanel)
+    expect(ctx.slots.entries('conversation.input.dock')[2]?.component).toBe(TeamTabStrip)
+    expect(ctx.slots.entries('conversation.chat.flow')[0]?.component).toBe(TeamOverallFlow)
+
+    const tabInject = ctx.slots.entries('conversation.input.dock')
+      .find(entry => entry.options.id === 'team-tabs')
+      ?.inject as unknown as (
+      id: SessionId,
+    ) => {
+      openSession: (id: SessionId) => void
+      showOverall: (id: SessionId) => void
+      showMember: () => void
+    } | undefined
+    if (tabInject === undefined) throw new Error('expected team-tabs inject')
+    const tabActions = tabInject(sid('parent'))
+    tabActions.showOverall(sid('parent'))
+    tabActions.showMember()
+    tabActions.openSession(sid('parent'))
+    expect(face.actionCalls).toContainEqual({ method: 'open', args: [sid('parent')] })
+
+    const flowActions = (
+      ctx.slots.entries('conversation.chat.flow')[0]?.inject as unknown as (
+        id: SessionId,
+      ) => {
+        loadChildHistory: (address: SubagentAddress) => Promise<{ ok: boolean }>
+      }
+    )(sid('parent'))
+    await expect(flowActions.loadChildHistory(address)).resolves.toMatchObject({ ok: false })
   })
 })

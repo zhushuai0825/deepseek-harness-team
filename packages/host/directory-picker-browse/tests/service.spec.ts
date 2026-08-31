@@ -228,4 +228,9 @@ describe('BrowseDirectoryPicker', () => {
     const missingParent = await capability.createDirectory(join(root, 'no-such-dir'), 'child').catch((error: unknown) => error)
     expect((missingParent as DirectoryPickerError).code).toBe('directory-create-failed')
   })
+
+  it('trims trailing whitespace from new folder names', async () => {
+    const created = await capability.createDirectory(root, 'fresh ')
+    expect(created).toBe(join(root, 'fresh'))
+  })
 })

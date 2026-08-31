@@ -123,6 +123,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     /** Optional renderer for one consecutive group of durable message images. */
     'conversation.message.images': { kind: 'single'; scope: 'session'; owner: MessageImagesOwnerProps }
     /**
+     * Optional takeover of the chat transcript body. Occupied when a plugin
+     * wants to replace the keyed Node list while keeping ChatView's
+     * scrollport and composer. The chat view elects takeover only when
+     * {@link TeamFlowChromeState.overallLeadId} matches the staged session.
+     */
+    'conversation.chat.flow': { kind: 'single'; scope: 'session' }
+    /**
      * The chat view's per-command row hole: keyed dispatch on the command
      * name (`command/run.name`; a run-less cross-window node has none and
      * always lands on the fallback). Declared by the chat view entry; the
@@ -370,7 +377,14 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Prose file-mention provider (ui-deliverables); reach via ctx.get — optional. */
     chatFileMentions: ChatFileMentions
+    /** Team overall-mode chrome (ui-subagent); reach via ctx.get — optional. */
+    teamFlowChrome: ObservableSnapshot<TeamFlowChromeState>
   }
+}
+
+/** Live overall-mode Lead id shared by bottom tabs and the merged transcript. */
+export interface TeamFlowChromeState {
+  readonly overallLeadId: SessionId | null
 }
 
 /**
@@ -782,12 +796,18 @@ export interface ChatViewInjected {
    * absent or the turn produced nothing worth linking.
    */
   fileMentions: (owner: TurnTailOwnerProps) => MarkdownFileMentions | undefined
+  /**
+   * Optional team overall-mode chrome from ui-subagent. When the Lead session
+   * is showing the merged transcript, the chat view replaces its node list
+   * with the flow slot; otherwise the ordinary keyed nodes stay visible.
+   */
+  teamFlowChrome?: ObservableSnapshot<TeamFlowChromeState>
 }
 
 /** Full chat-view component props: runtime & its Tool/command/tail render shares & store & injected & locale seat. */
 export type ChatViewSlotProps =
   PropsRuntime<'conversation.view'>
-  & PropsRenderSlots<'conversation.chat.node' | 'conversation.message.images'>
+  & PropsRenderSlots<'conversation.chat.node' | 'conversation.message.images' | 'conversation.chat.flow'>
   & PropsStore<ChatStore> & ChatViewInjected & PropsLocale<'conversation'>
 
 /** Full props of the attachment plugin's composer entry. */

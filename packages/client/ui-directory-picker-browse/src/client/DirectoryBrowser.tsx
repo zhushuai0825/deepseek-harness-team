@@ -597,10 +597,9 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
   const confirmCreate = (): void => {
     /* v8 ignore next -- reentry fence: the nested dialog only renders with a target and disables while creating. */
     if (targetPath === null || folderDraft === null || creatingFolder) return
-    // Trim only rejects an all-whitespace draft; the Host gets the original
-    // spelling — the backend accepts any non-blank single segment verbatim,
-    // and trimming here would create (and select) a different sibling.
-    const name = folderDraft
+    // Drop trailing whitespace so "ceshi " does not create a sibling of "ceshi".
+    // An all-whitespace draft is still rejected below.
+    const name = folderDraft.trimEnd()
     if (name.trim() === '') return
     setCreatingFolder(true)
     setCreateError(null)
@@ -987,7 +986,11 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
             className={clsx(css.footerAction)}
             disabled={targetPath === null || loading || parentInert || draftPending}
             /* v8 ignore next -- narrowing guard: Open disables while no target exists. */
-            onClick={() => { if (targetPath !== null) onOpen(targetPath) }}
+            onClick={() => {
+              if (targetPath === null) return
+              // Drop trailing whitespace so "ceshi " does not fork a sibling of "ceshi".
+              onOpen(targetPath.replace(/[ \t\u00a0]+$/u, ''))
+            }}
           >
             {t('browser.open')}
           </Button>

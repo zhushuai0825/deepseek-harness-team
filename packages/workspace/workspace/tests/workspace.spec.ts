@@ -725,6 +725,20 @@ describe('Workspace session ordering', () => {
     expect(workspace.sessionIds).toEqual(['s1'])
   })
 
+  it('normalizes legacy workspace paths with trailing whitespace on startup', async () => {
+    const dir = await makeDir('legacy-trailing-space')
+    const id = WorkspaceId('00000000-0000-4000-8000-000000000010')
+    const pool = storedPool(
+      [[id, record(`${dir} `, [])]],
+      { initialized: true, workspaceIds: [id] },
+    )
+    const result = await harness({ pool, sessions: [header('legacy', dir)] })
+    expect(storedRecord(pool, id).path).toBe(dir)
+    expect(result.registry.list()[0]!.path).toBe(dir)
+    await result.registry.list()[0]!.attachSession(SessionId('legacy'))
+    expect(result.registry.list()[0]!.sessionIds).toEqual(['legacy'])
+  })
+
 })
 
 describe('header-validated membership projection', () => {

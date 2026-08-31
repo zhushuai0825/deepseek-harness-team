@@ -1,12 +1,17 @@
-/** Scoped model-facing tools for the opt-in Agent Teams runtime. */
+import { installLeadWriteGuard } from './lead-write-guard.ts'
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { TeamTaskId } from '@deepseek-ai/dsh-experimental-agent-team'
 import type { TeamMemberView } from '@deepseek-ai/dsh-experimental-agent-team'
+import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope'
+import type { ScopeKey } from '@deepseek-ai/dsh-scope'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { InferValue, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+// Host-plane fan-out observed after blank-session Team recompose.
+import type {} from '@deepseek-ai/dsh-agent-presets/types'
 
 /** Cordis plugin name. */
 export const name = 'tool-agent-team'
@@ -28,13 +33,13 @@ export const Config: z<Config> = z.object({
 })
 
 /** Model-facing collaboration guidance shared by Lead and teammates. */
-const POLICY = `Agent Teams is available in this session, but create teammates only when the user explicitly asks to use Agent Teams or teammates.
+const POLICY = `This session is Team Mode: selecting the Team Mode preset already opted the user into Agent Teams. For any non-trivial multi-step task (build a feature, page, game, refactor across roles, design-plus-implement), spawn named teammates with spawn_teammate on the first assistant turn, put shared work on the task board, coordinate with peer messages, and wait for required teammates before the final answer. Do not wait for a second "please use teams" phrase, and do not complete such work as Lead-only. Keep only trivial single-step questions (one fact, one short edit, one explanation) as Lead-only.
 
-The Team Lead and all teammates share the same working directory and filesystem. Edits are immediately visible to every member. Split write work into disjoint scopes, record expected write scopes on shared tasks, and use task dependencies when work must be ordered. Write-scope overlap is advisory, not a lock.
+The Team Lead and all teammates share the same working directory and filesystem. Edits are immediately visible to every member. Split write work into disjoint scopes, record expected write scopes on shared tasks, and use task dependencies when work must be ordered. Write-scope overlap is advisory, not a lock. After spawn, the Lead must not create or edit files inside a teammate's assigned writeScopes — Lead owns spawn, board, wakeup, integrate, and verify only. If a teammate reports sandbox or approval denial, widen policy or adjust scopes; do not silently backfill their implementation unless the user asks you to take over.
 
-Prefer read/edit/write for file changes. If a file operation returns FS_STALE_VERSION, read the current file, rebase your intended change onto the new content, and retry. Bash, formatters, code generators, and scripts are not fully protected by the filesystem version guard; coordinate them explicitly and have the Lead review the final diff and run tests.
+Prefer read/edit/write for file changes. Always pass workspace-relative paths to write/edit (for example docs/notes-interface.md or index.html), never absolute paths or Users/.../project/... prefixes — the workspace root is the session cwd. If a file operation returns FS_STALE_VERSION, read the current file, rebase your intended change onto the new content, and retry. Bash, formatters, code generators, and scripts are not fully protected by the filesystem version guard; coordinate them explicitly and have the Lead review the final diff and run tests. Prefer write/edit over bash mkdir when creating files under the session workspace. Mark a task completed only after the owning files exist and were verified with read or glob — never complete from intent alone. The Lead delivers one final integration report, then stops; do not start extra turns after that report unless the user sends new input.
 
-Use send_message for quiet information that must not start an idle teammate. Use followup_task when the target should run another turn. A delivered peer item starts with its stable message id and sender name. A successful send is already durable even when its result says queued; do not resend it. Shared-task workflow is list, get, claim with the current revision, perform the work, then complete. Task readiness never starts an owner. Before wait_agent, use list_agents and make sure another required member is running or provisioning; use followup_task first when the required member is inactive. wait_agent observes only changes after that call starts, never wakes a member, and returns noProgress immediately when no other member can produce a change. Re-list after wakeup or timeout. The Lead must wait for required teammates before giving the final answer.`
+Use send_message for quiet information that must not start an idle teammate. Use followup_task when the target should run another turn, when you need an explicit answer before continuing, or when a shared interface/API/DOM contract changed and the peer must acknowledge. For designer/coder or any spec/implement pair, treat one docs/*-interface.md file as the contract: the downstream role followup_task-confirms before implementation, and either side followup_task-notifies before changing shared selectors, events, types, or paths. Do not guess past a peer blocker. A delivered peer item starts with its stable message id and sender name. A successful send is already durable even when its result says queued; do not resend it. Shared-task workflow is list, get, claim with the current revision, perform the work, then complete. Task readiness never starts an owner. Before wait_agent, use list_agents and make sure another required member is running or provisioning; use followup_task first when the required member is inactive. wait_agent observes only changes after that call starts, never wakes a member, and returns noProgress immediately when no other member can produce a change. Re-list after wakeup or timeout. The Lead must wait for required teammates before giving the final answer.`
 
 const ACTIVE_WAIT_STATUSES: ReadonlySet<TeamMemberView['status']> = new Set(['running', 'provisioning'])
 const NO_ACTIVE_PEER_MESSAGE = 'No other Team member is running or provisioning. wait_agent cannot make progress or wake inactive teammates. Re-list with list_agents and team_task_list, then use followup_task to wake each required inactive teammate before waiting again.'
@@ -169,6 +174,8 @@ function install(agent: Agent, ctx: Context, config: Required<Config>): () => vo
         return `${POLICY}\n\nYour Team role is ${membership.role}; your Team name is ${membership.name}; Team id is ${membership.id}.`
       },
     }))
+
+    register(installLeadWriteGuard(scoped, ctx))
 
     register(scoped.tools.register(defineTool({
       name: 'spawn_teammate',
@@ -394,6 +401,27 @@ function install(agent: Agent, ctx: Context, config: Required<Config>): () => vo
   }
 }
 
+/**
+ * Whether `agent` is joined to the standing preset mount that owns this plugin.
+ *
+ * Team tools register on the exact Agent scope, so installation must wait until
+ * the agent is parented to this mount. A host-plane mount (examples, unit tests)
+ * has no scope tag and treats every Team member as joined. Cold
+ * `standingKeyFor('team')` can compose this plugin with zero live agents; a
+ * later blank-session recompose only rebinds the parent and never re-emits
+ * `agent/created`, so join detection also keys off `agent-preset/selected`.
+ */
+function joinsThisMount(ctx: Context, agent: Agent): boolean {
+  const mountScope = scopeOf(ctx)
+  if (mountScope === undefined) return true
+  const agentScope = scopeOf(agent.ctx)
+  if (agentScope === undefined) return false
+  for (let key: ScopeKey | undefined = agentScope; key !== undefined; key = scopeParentOf(key)) {
+    if (key === mountScope) return true
+  }
+  return false
+}
+
 /** Install Team tools in every live or subsequently published Team member scope. */
 export function apply(ctx: Context, config: Config = {}): void {
   const resolved: Required<Config> = {
@@ -401,17 +429,34 @@ export function apply(ctx: Context, config: Config = {}): void {
     forkProvider: config.forkProvider ?? 'fork',
   }
   const installed = new Map<Agent, () => void>()
-  const maybeInstall = (agent: Agent): void => {
-    if (installed.has(agent) || ctx.agentTeams.tryMembership(agent) === undefined) return
-    installed.set(agent, install(agent, ctx, resolved))
-  }
-  for (const agent of ctx.agents.list()) maybeInstall(agent)
-  ctx.on('agent/created', ({ agent }) => { maybeInstall(agent) })
-  ctx.on('agent/disposed', ({ agent }) => {
+  const uninstall = (agent: Agent): void => {
     installed.get(agent)?.()
     installed.delete(agent)
-  })
+  }
+  const maybeInstall = (agent: Agent): void => {
+    if (!joinsThisMount(ctx, agent) || ctx.agentTeams.tryMembership(agent) === undefined) {
+      uninstall(agent)
+      return
+    }
+    if (installed.has(agent)) return
+    installed.set(agent, install(agent, ctx, resolved))
+  }
+  const onPresetSelected = (sessionId: SessionId): void => {
+    const agent = ctx.agents.get(sessionId)
+    if (agent !== undefined) maybeInstall(agent)
+  }
+  for (const agent of ctx.agents.list()) maybeInstall(agent)
+  // Agents created while already parented to this standing mount (fresh Team
+  // sessions and teammates via composeFrom).
+  ctx.on('agent/created', ({ agent }) => { maybeInstall(agent) })
+  ctx.on('agent/disposed', ({ agent }) => { uninstall(agent) })
+  // Blank-session preset switches rebind an already-announced agent onto this
+  // standing mount without another `agent/created`. Selection is recorded on the
+  // bare host session after rebind; scoped listeners do not hear bare
+  // `session/event`, so observe the host-plane `agent-preset/selected` fan-out.
+  const stopPresetSelected = ctx.root.on('agent-preset/selected', onPresetSelected)
   ctx.effect(() => () => {
+    stopPresetSelected()
     for (const dispose of installed.values()) dispose()
     installed.clear()
   }, 'tool-team.scopedTools()')

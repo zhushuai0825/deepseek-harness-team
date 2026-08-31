@@ -17,11 +17,8 @@ import type {
 } from './types.ts'
 import { requiredText, writeScope } from './validation.ts'
 
-/** Whether two normalized file or directory prefixes overlap on path components. */
-function scopesOverlap(left: string, right: string): boolean {
-  return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`)
-}
-
+import { assertContractInImplementation } from './contract-verify.ts'
+import { assertWriteScopesOnDisk, scopesOverlap } from './write-scope-paths.ts'
 const TASK_GRAPH_ERROR_CODES: Record<TeamTaskGraphViolation, string> = {
   missing: 'TEAM_TASK_NOT_FOUND',
   duplicate: 'TEAM_INVALID_ARGUMENT',
@@ -134,6 +131,12 @@ export class TeamTaskBoard {
           if (current.ownerId !== undefined && current.ownerId !== caller.id) {
             throw new TeamError(`team task "${current.id}" is owned by another member`, 'TEAM_TASK_ALREADY_CLAIMED')
           }
+          if (lead && current.writeScopes.length > 0) {
+            throw new TeamError(
+              'Team Lead must reassign scoped tasks to a teammate instead of claiming them',
+              'TEAM_LEAD_SCOPE_CLAIM_FORBIDDEN',
+            )
+          }
           if (current.status !== 'pending' || !this.taskReady(state, current)) {
             throw new TeamError(`team task "${current.id}" is not ready to claim`, 'TEAM_TASK_BLOCKED')
           }
@@ -164,8 +167,31 @@ export class TeamTaskBoard {
           next = { ...current, blockedBy: this.dependencies(request.blockedBy, state, current.id) }
           break
         case 'complete':
-          authorizeOwner()
+          if (lead) {
+            if (current.ownerId === undefined || current.ownerId !== caller.id) {
+              throw new TeamError(
+                'Team Lead must not complete a task owned by another member; the owner completes after verification',
+                'TEAM_LEAD_COMPLETE_FORBIDDEN',
+              )
+            }
+          } else if (!owner) {
+            throw new TeamError('task mutation requires its owner or Team Lead', 'TEAM_TASK_UNAUTHORIZED')
+          }
           if (current.status !== 'in_progress') throw new TeamError('only an in-progress task can complete', 'TEAM_TASK_INVALID_TRANSITION')
+          try {
+            await assertWriteScopesOnDisk(root, current.writeScopes)
+            await assertContractInImplementation(root, state, current)
+          } catch (error: unknown) {
+            const detail = error instanceof Error ? error.message : String(error)
+            const contractFailed = detail.includes('does not match contract')
+            throw new TeamError(
+              contractFailed
+                ? `cannot complete task "${current.id}": ${detail}. Align implementation with the interface contract before completing.`
+                : `cannot complete task "${current.id}": ${detail}. Verify files with read/glob before completing.`,
+              contractFailed ? 'TEAM_TASK_CONTRACT_VIOLATION' : 'TEAM_TASK_VERIFICATION_FAILED',
+              { cause: error },
+            )
+          }
           next = { ...current, status: 'completed' }
           break
         case 'reopen':

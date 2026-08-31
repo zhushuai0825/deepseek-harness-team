@@ -14,7 +14,7 @@ Scoped model-facing adapter for [`ctx.agentTeams`](../agent-team/README.md). It 
     forkProvider: fork
 ```
 
-`freshProvider` and `forkProvider` select registered continuable-subagent providers. The fixed model policy creates teammates only when the user explicitly asks for Agent Teams or teammates.
+`freshProvider` and `forkProvider` select registered continuable-subagent providers. The Team Mode policy treats selecting this preset as opt-in: non-trivial multi-step work should spawn teammates on the first turn; only trivial single-step questions stay Lead-only.
 
 ## Tools and authority
 
@@ -32,7 +32,7 @@ The plugin listens to Agent publication and installs its registrations through t
 
 #### What the model sees
 
-One stable policy section states the exact Team role/name/id, explicit-delegation requirement, shared-cwd behavior, filesystem stale-version recovery, Bash/formatter/codegen risk, task/write-scope coordination, quiet versus waking delivery, no-retry mailbox rule, and the Lead's duty to wait before answering. The ten Team schemas from `spawn_teammate` through `team_task_update` appear only in Team member scopes.
+One stable policy section states the exact Team role/name/id, Team Mode default-spawn rule for non-trivial work, shared-cwd behavior, filesystem stale-version recovery, Bash/formatter/codegen risk, task/write-scope coordination, quiet versus waking delivery, no-retry mailbox rule, and the Lead's duty to wait before answering. The ten Team schemas from `spawn_teammate` through `team_task_update` appear only in Team member scopes.
 
 #### Token effect
 
@@ -45,5 +45,5 @@ Prefix-stable while the Team plugin generation, configuration, member role/name,
 ## Known Limitations and Deferred Work
 
 - **Prompt policy is coordination, not confinement** — it cannot stop Bash or external processes from writing overlapping files.
-- **No autonomous team creation** — ordinary tasks do not trigger delegation unless the user explicitly requests it.
+- **Trivial questions stay Lead-only** — selecting Team Mode opts into teams for non-trivial work; one-fact / one-edit turns still should not spawn.
 - **No Web controls** — browser roster and task-board presentation is outside this runtime package.

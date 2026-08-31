@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
   SessionId, SessionListState, SessionSummary, SubagentCatalogSnapshot,
 } from '@deepseek-ai/dsh-client-runtime/client'
@@ -9,6 +10,8 @@ import {
   SubagentHeaderLineage, type SubagentHeaderLineageProps,
 } from '../src/client/SubagentHeaderLineage.tsx'
 import { SubagentReadOnlyComposer } from '../src/client/SubagentReadOnlyComposer.tsx'
+import { TeamTabStrip, type TeamTabStripProps } from '../src/client/TeamTabStrip.tsx'
+import { TeamOverallFlow, type TeamOverallFlowProps } from '../src/client/TeamOverallFlow.tsx'
 import { zh } from '../src/client/locales.ts'
 
 afterEach(() => {
@@ -70,6 +73,8 @@ function props(
   return {
     sessionId: PARENT,
     useSessions,
+    useTeamChrome: (select: (snapshot: { hideHeaderCatalog: boolean }) => unknown) =>
+      select({ hideHeaderCatalog: false }),
     openChild: vi.fn(),
     refresh: vi.fn(),
     setCatalogOpen: vi.fn(),
@@ -98,6 +103,15 @@ function hoverCatalog(trigger: HTMLElement): void {
 }
 
 describe('SubagentHeaderLineage', () => {
+  it('hides the Lead count catalog when bottom team tabs own navigation', () => {
+    const view = render(<SubagentHeaderLineage {...{
+      ...props(catalog()),
+      useTeamChrome: (select: (snapshot: { hideHeaderCatalog: boolean }) => unknown) =>
+        select({ hideHeaderCatalog: true }),
+    } as SubagentHeaderLineageProps} />)
+    expect(view.container.textContent).toBe('')
+  })
+
   it('aggregates live descendant activity onto the closed trigger', () => {
     const summaries: Record<SessionId, SessionSummary> = {
       [CHILD]: {
@@ -794,5 +808,297 @@ describe('SubagentReadOnlyComposer', () => {
   it('explains that one-shot histories never accept follow-ups', () => {
     render(<SubagentReadOnlyComposer matched={{ reason: 'one-shot' }} t={t} />)
     expect(screen.getByRole('status').textContent).toContain('一次性任务不支持后续消息')
+  })
+})
+
+describe('TeamTabStrip', () => {
+  it('renders overall, Lead, and teammate cards and switches sessions', () => {
+    const chrome = createSnapshotStore({
+      overallLeadId: null as SessionId | null,
+      hideHeaderCatalog: false,
+    })
+    const openSession = vi.fn()
+    const openChild = vi.fn()
+    const showOverall = vi.fn((leadId: SessionId) => {
+      chrome.update((draft) => { draft.overallLeadId = leadId })
+    })
+    const showMember = vi.fn(() => {
+      chrome.update((draft) => { draft.overallLeadId = null })
+    })
+    const setHeaderCatalogHidden = vi.fn((hidden: boolean) => {
+      chrome.update((draft) => { draft.hideHeaderCatalog = hidden })
+    })
+    const state = {
+      ids: [PARENT, CHILD],
+      byId: {
+        [PARENT]: {
+          id: PARENT,
+          displayTitle: '佩奇网页',
+          running: true,
+          blank: false,
+          updatedAt: 1,
+        },
+        [CHILD]: {
+          id: CHILD,
+          displayTitle: 'designer',
+          running: true,
+          blank: false,
+          updatedAt: 1,
+          origin: 'subagent',
+          parentId: PARENT,
+        },
+      },
+      current: PARENT,
+      phase: 'ready',
+      subagentsByParent: {
+        [PARENT]: catalog({
+          entries: [{
+            kind: 'child', id: CHILD, mode: 'continuable', label: 'designer',
+            activity: 'running', hasChildren: false,
+          }],
+        }),
+      },
+      jobsBySession: {},
+      currentAddress: undefined,
+    } satisfies SessionListState
+    const view = render(
+      <TeamTabStrip
+        {...{
+          sessionId: PARENT,
+          useSessions: (select: (snapshot: SessionListState) => unknown) => select(state),
+          useTeamChrome: (select: (snapshot: {
+            overallLeadId: SessionId | null
+            hideHeaderCatalog: boolean
+          }) => unknown) => select(chrome.getSnapshot()),
+          openSession,
+          openChild,
+          refresh: vi.fn(),
+          showOverall,
+          showMember,
+          setHeaderCatalogHidden,
+          t,
+        } as unknown as TeamTabStripProps}
+      />,
+    )
+    expect(setHeaderCatalogHidden).toHaveBeenCalledWith(true)
+    expect(screen.getByRole('tab', { name: '总的' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Lead' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'designer' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Lead' }).getAttribute('aria-selected')).toBe('true')
+
+    fireEvent.click(screen.getByRole('tab', { name: '总的' }))
+    expect(showOverall).toHaveBeenCalledWith(PARENT)
+    expect(openSession).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'designer' }))
+    expect(showMember).toHaveBeenCalled()
+    expect(openChild).toHaveBeenCalledWith({
+      parentSessionId: PARENT, childSessionId: CHILD, mode: 'continuable',
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Lead' }))
+    expect(showMember).toHaveBeenCalledTimes(2)
+    expect(openSession).not.toHaveBeenCalled()
+
+    view.unmount()
+    expect(setHeaderCatalogHidden).toHaveBeenCalledWith(false)
+  })
+
+  it('opens Lead when overall is chosen from a teammate', () => {
+    const openSession = vi.fn()
+    const showOverall = vi.fn()
+    const state = {
+      ids: [PARENT, CHILD],
+      byId: {
+        [PARENT]: {
+          id: PARENT, displayTitle: 'Lead', running: false, blank: false, updatedAt: 1,
+        },
+        [CHILD]: {
+          id: CHILD, displayTitle: 'designer', running: false, blank: false, updatedAt: 1,
+          origin: 'subagent' as const, parentId: PARENT,
+        },
+      },
+      current: CHILD,
+      phase: 'ready' as const,
+      subagentsByParent: {
+        [PARENT]: catalog({
+          entries: [{
+            kind: 'child', id: CHILD, mode: 'continuable', label: 'designer',
+            activity: 'inactive', hasChildren: false,
+          }],
+        }),
+      },
+      jobsBySession: {},
+      currentAddress: undefined,
+    } satisfies SessionListState
+    render(
+      <TeamTabStrip
+        {...{
+          sessionId: CHILD,
+          useSessions: (select: (snapshot: SessionListState) => unknown) => select(state),
+          useTeamChrome: (select: (snapshot: {
+            overallLeadId: SessionId | null
+            hideHeaderCatalog: boolean
+          }) => unknown) => select({ overallLeadId: null, hideHeaderCatalog: false }),
+          openSession,
+          openChild: vi.fn(),
+          refresh: vi.fn(),
+          showOverall,
+          showMember: vi.fn(),
+          setHeaderCatalogHidden: vi.fn(),
+          t,
+        } as unknown as TeamTabStripProps}
+      />,
+    )
+    fireEvent.click(screen.getByRole('tab', { name: '总的' }))
+    expect(showOverall).toHaveBeenCalledWith(PARENT)
+    expect(openSession).toHaveBeenCalledWith(PARENT)
+    fireEvent.click(screen.getByRole('tab', { name: 'Lead' }))
+    expect(openSession).toHaveBeenCalledWith(PARENT)
+  })
+
+  it('hides when the session has no teammates', () => {
+    const empty = {
+      ids: [PARENT],
+      byId: {
+        [PARENT]: {
+          id: PARENT, displayTitle: 'solo', running: false, blank: false, updatedAt: 1,
+        },
+      },
+      current: PARENT,
+      phase: 'ready',
+      subagentsByParent: {},
+      jobsBySession: {},
+      currentAddress: undefined,
+    } satisfies SessionListState
+    const setHeaderCatalogHidden = vi.fn()
+    render(
+      <TeamTabStrip
+        {...{
+          sessionId: PARENT,
+          useSessions: (select: (snapshot: SessionListState) => unknown) => select(empty),
+          useTeamChrome: (select: (snapshot: {
+            overallLeadId: SessionId | null
+            hideHeaderCatalog: boolean
+          }) => unknown) => select({ overallLeadId: null, hideHeaderCatalog: false }),
+          openSession: vi.fn(),
+          openChild: vi.fn(),
+          refresh: vi.fn(),
+          showOverall: vi.fn(),
+          showMember: vi.fn(),
+          setHeaderCatalogHidden,
+          t,
+        } as unknown as TeamTabStripProps}
+      />,
+    )
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(setHeaderCatalogHidden).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('TeamOverallFlow', () => {
+  const teamState = {
+    ids: [PARENT, CHILD],
+    byId: {
+      [PARENT]: {
+        id: PARENT, displayTitle: 'Lead', running: true, blank: false, updatedAt: 1,
+      },
+      [CHILD]: {
+        id: CHILD, displayTitle: 'designer', running: true, blank: false, updatedAt: 1,
+        origin: 'subagent' as const, parentId: PARENT,
+      },
+    },
+    current: PARENT,
+    phase: 'ready' as const,
+    subagentsByParent: {
+      [PARENT]: catalog({
+        entries: [{
+          kind: 'child', id: CHILD, mode: 'continuable', label: 'designer',
+          activity: 'running', hasChildren: false,
+        }],
+      }),
+    },
+    jobsBySession: {},
+    currentAddress: undefined,
+  } satisfies SessionListState
+
+  function flowProps(over: {
+    overallLeadId?: SessionId | null
+    loadChildHistory?: TeamOverallFlowProps['loadChildHistory']
+  } = {}): TeamOverallFlowProps {
+    let sessionsCache: unknown
+    return {
+      sessionId: PARENT,
+      useSessions: (
+        select: (snapshot: SessionListState) => unknown,
+        isEqual?: (left: unknown, right: unknown) => boolean,
+      ) => {
+        const next = select(teamState)
+        if (sessionsCache !== undefined && isEqual?.(sessionsCache, next) === true) return sessionsCache
+        sessionsCache = next
+        return next
+      },
+      useSession: (select: (snapshot: {
+        nodes: unknown
+        partial: unknown
+      }) => unknown) => select({
+        nodes: [{
+          kind: 'assistant',
+          seq: 1,
+          time: 10,
+          turn: 1,
+          step: 1,
+          blocks: [
+            { kind: 'reasoning', text: '先拆任务' },
+            { kind: 'text', text: '开始' },
+          ],
+        }],
+        partial: null,
+      }),
+      useTeamChrome: (select: (snapshot: {
+        overallLeadId: SessionId | null
+        hideHeaderCatalog: boolean
+      }) => unknown) =>
+        select({
+          overallLeadId: over.overallLeadId === undefined ? PARENT : over.overallLeadId,
+          hideHeaderCatalog: false,
+        }),
+      loadChildHistory: over.loadChildHistory ?? (async () => ({
+        ok: true as const,
+        events: [{
+          type: 'assistant/message',
+          seq: 1,
+          time: 20,
+          data: { message: { content: [{ type: 'text', text: '设计稿' }] } },
+        }],
+      })),
+      refreshRoster: () => {},
+      t,
+    } as unknown as TeamOverallFlowProps
+  }
+
+  it('returns nothing when overall mode is off', () => {
+    const { container } = render(<TeamOverallFlow {...flowProps({ overallLeadId: null })} />)
+    expect(container.textContent).toBe('')
+  })
+
+  it('merges Lead thinking with teammate history', async () => {
+    render(<TeamOverallFlow {...flowProps()} />)
+    expect(screen.getByText('先拆任务')).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.getByText('设计稿')).toBeTruthy()
+    })
+    expect(screen.getAllByText('Lead').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('designer').length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByText('思考'))
+  })
+
+  it('surfaces a teammate history failure', async () => {
+    render(<TeamOverallFlow {...flowProps({
+      loadChildHistory: async () => ({ ok: false, message: 'offline' }),
+    })} />)
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('designer')
+    })
   })
 })

@@ -280,7 +280,12 @@ export class TeamRoster {
       started = await this.ctx.subagents.startContinuable({
         childId,
         provider: request.provider,
-        label: description,
+        // Catalog / team tabs show the stable teammate name; description stays
+        // on the Team roster view and in the spawn prompt.
+        label: name,
+        // Team peers share the Lead workspace and must keep askable approval
+        // (ordinary continuable delegates pin approval to never).
+        peerCollaboration: true,
         request: {
           prompt: request.prompt,
           parent: root,

@@ -24,7 +24,7 @@ import type { Workspace, WorkspaceId as WorkspaceIdBrand } from './types.ts'
 export type { Workspace } from './types.ts'
 export { workspaceDomainState, workspaceRecord, workspaceDomainSpec } from './spec.ts'
 export type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
-export { realpathNormalize } from './paths.ts'
+export { realpathNormalize, trimTrailingPathWhitespace } from './paths.ts'
 
 /** Identifies one workspace record (see `src/types.ts` for the brand rationale). */
 export type WorkspaceId = WorkspaceIdBrand
@@ -124,6 +124,7 @@ export class WorkspaceRegistry extends Service {
     this.state = domain.global.get()
 
     await this.recoverPendingMutation()
+    await this.normalizeStoredWorkspacePaths()
     this.validateStoredState(this.state)
     if (!this.state.initialized) {
       const headers = await this.ctx.sessionPersistence.list()
@@ -505,6 +506,47 @@ export class WorkspaceRegistry extends Service {
       await this.setState({ initialized: false, workspaceIds, archivedSessionIds: state.archivedSessionIds })
     }
     await this.setState({ initialized: true, workspaceIds, archivedSessionIds: state.archivedSessionIds })
+  }
+
+  private async normalizeStoredWorkspacePaths(): Promise<void> {
+    const table = this.requireTable()
+    const planned = new Map<WorkspaceId, string>()
+    for (const [id, record] of table.entries()) {
+      try {
+        const canonical = await realpathNormalize(record.path)
+        if (canonical !== record.path) planned.set(id, canonical)
+      } catch (error) {
+        this.ctx.logger.warn(
+          `workspace '${id}' path '${record.path}' does not resolve during normalization`,
+          error,
+        )
+      }
+    }
+    if (planned.size === 0) return
+
+    const canonicalOwners = new Map<string, WorkspaceId>()
+    for (const [id, record] of table.entries()) {
+      const path = planned.get(id) ?? record.path
+      const existing = canonicalOwners.get(path)
+      if (existing !== undefined && existing !== id) {
+        this.ctx.logger.warn(
+          `workspace path normalization skipped for '${id}': `
+          + `'${path}' is already owned by workspace '${existing}'`,
+        )
+        planned.delete(id)
+        continue
+      }
+      canonicalOwners.set(path, id)
+    }
+
+    const now = new Date().toISOString()
+    for (const [id, canonical] of planned) {
+      await table.update(id, record => ({
+        ...record,
+        path: canonical,
+        updatedAt: now,
+      }))
+    }
   }
 
   private validateStoredState(state: WorkspaceDomainState): void {

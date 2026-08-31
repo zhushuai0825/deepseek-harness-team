@@ -7,7 +7,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { CallId } from '@deepseek-ai/dsh-llm'
-import { scopeOf } from '@deepseek-ai/dsh-scope'
+import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SubagentService from '@deepseek-ai/dsh-subagent'
@@ -19,6 +19,7 @@ import { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import TeamService from '../../agent-team/src/index.ts'
 import * as toolTeam from '../src/index.ts'
+import type {} from '@deepseek-ai/dsh-agent-presets/types'
 
 const SIGNAL = new AbortController().signal
 const TOOL_NAMES = [
@@ -117,7 +118,10 @@ describe('dsh-tool-team', () => {
     expect(leadAssembly.tools.map(schema => schema.name).filter(name => TOOL_NAMES.includes(name)).sort())
       .toEqual(TOOL_NAMES)
     const leadPrompt = renderPrompt(leadAssembly)
-    expect(leadPrompt).toContain('create teammates only when the user explicitly asks')
+    expect(leadPrompt).toContain('This session is Team Mode')
+    expect(leadPrompt).toContain('spawn named teammates with spawn_teammate on the first assistant turn')
+    expect(leadPrompt).toContain('followup_task-confirms')
+    expect(leadPrompt).toContain('Do not guess past a peer blocker')
     expect(leadPrompt).toContain('FS_STALE_VERSION')
     expect(leadPrompt).toContain('Bash, formatters, code generators, and scripts are not fully protected')
     expect(leadPrompt).toContain('Task readiness never starts an owner')
@@ -414,6 +418,53 @@ describe('dsh-tool-team', () => {
     expect(renderPrompt(await assembly(ctx, resumed))).toContain('Your Team role is teammate; your Team name is cold-worker')
     await execute(ctx, lead, 'interrupt_agent', { target: 'cold-worker' })
     await vi.waitFor(() => { expect(ctx.agents.get(childId)).toBeUndefined() }, { timeout: 5_000 })
+  })
+
+  it('installs after a cold standing mount when a blank agent later joins via preset select', async () => {
+    const ctx = new Context()
+    await mountAgentLoopTestDependencies(ctx)
+    const storageRoot = mkdtempSync(join(tmpdir(), 'dsh-tool-team-cold-'))
+    roots.push(storageRoot)
+    await ctx.plugin(JsonlSessionPersistence, { root: storageRoot })
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(SubagentService)
+    await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
+    await ctx.plugin(SubagentFork, { providerName: 'fork' })
+    await ctx.plugin(TeamService)
+    ctx.llm.registerAdapter(['mock'], new MockAdapter(['hang']))
+
+    // Cold transcript / presenter path: compose Team tools with no live agent.
+    const standingKey = { agentPreset: 'team' }
+    const standing = createScope(ctx, standingKey)
+    await standing.ctx.plugin(toolTeam)
+
+    const standardKey = { agentPreset: 'standard' }
+    const other = createScope(ctx, standardKey)
+    let binding: ReturnType<typeof bindScopeParent> | undefined
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('cold-join-lead'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+      setup: (agentCtx) => {
+        const key = scopeOf(agentCtx)
+        if (key === undefined) throw new Error('expected agent scope')
+        binding = bindScopeParent(key, standardKey)
+      },
+    })
+    const lead = handle.agent
+    expect((await assembly(ctx, lead)).tools.map(schema => schema.name)
+      .filter(name => TOOL_NAMES.includes(name))).toEqual([])
+
+    if (binding === undefined) throw new Error('expected parent binding')
+    binding.rebind(standingKey)
+    // Host-plane fan-out that agent-presets emits after a blank-session recompose.
+    ctx.emit('agent-preset/selected', lead.id, 'team')
+
+    expect((await assembly(ctx, lead)).tools.map(schema => schema.name)
+      .filter(name => TOOL_NAMES.includes(name)).sort()).toEqual(TOOL_NAMES)
+    expect(renderPrompt(await assembly(ctx, lead))).toContain('Your Team role is lead')
+    await handle.dispose()
+    await standing.dispose()
+    await other.dispose()
   })
 
   it('fails safely without a calling Agent and has the function-plugin export shape', async () => {

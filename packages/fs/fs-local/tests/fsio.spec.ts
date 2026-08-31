@@ -19,6 +19,7 @@ import {
   readTextForDiff,
   readWholeText,
   resolveLocalTarget,
+  normalizeToolPath,
   restoreLineEndings,
   streamWholeText,
   writeFileAtomic,
@@ -42,6 +43,20 @@ async function collect(chunks: AsyncIterable<string>): Promise<string> {
   for await (const chunk of chunks) out += chunk
   return out
 }
+
+describe('normalizeToolPath', () => {
+  it('rewrites absolute-as-relative paths that omit the leading slash', async () => {
+    const file = join(dir, 'index.html')
+    await writeFile(file, 'hi')
+    const absoluteLike = file.slice(1)
+    const target = await resolveLocalTarget(dir, absoluteLike)
+    expect(target.displayPath).toBe(file)
+  })
+
+  it('leaves ordinary relative paths unchanged', () => {
+    expect(normalizeToolPath(dir, 'docs/a.md')).toBe('docs/a.md')
+  })
+})
 
 describe('resolveLocalTarget', () => {
   it('resolves a relative path from cwd and realpaths it', async () => {

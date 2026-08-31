@@ -303,12 +303,15 @@ export default class BrowseDirectoryPicker extends DirectoryPicker {
       throw new DirectoryPickerError('directory-create-failed', path, `cannot create under "${path}": not a fully qualified parent path`)
     }
     const parent = resolve(path)
+    // Drop trailing whitespace so "ceshi " does not create a sibling of "ceshi".
+    // Leading spaces are still rejected by the blank-segment check after trimEnd.
+    const segment = name.trimEnd()
     // The backend owns segment validation (the wire schema also refuses these,
     // but direct service consumers must hit the same fence).
-    if (name.trim() === '' || name === '.' || name === '..' || /[/\\]/.test(name)) {
-      throw new DirectoryPickerError('directory-create-failed', join(parent, name), `"${name}" is not a single path segment`)
+    if (segment.trim() === '' || segment === '.' || segment === '..' || /[/\\]/.test(segment)) {
+      throw new DirectoryPickerError('directory-create-failed', join(parent, segment), `"${name}" is not a single path segment`)
     }
-    const target = join(parent, name)
+    const target = join(parent, segment)
     try {
       // Non-recursive: the parent is the directory the browser is showing, so
       // a missing parent is a real failure, not a level to invent.

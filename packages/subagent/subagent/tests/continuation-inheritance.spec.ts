@@ -228,4 +228,38 @@ describe('continuable policy inheritance', () => {
     ])
     expect(effectiveSandboxMode(loaded.events)).toBe('read-only')
   })
+
+  it('seeds Team peer collaboration with askable approval and effective sandbox', { timeout: 20_000 }, async () => {
+    const { ctx, parent } = await setup([textResponse('peer done')])
+    // No explicit override: peers should still lock to the deployment default
+    // (workspace-write) and keep askable approval instead of never.
+    expect(ctx.sandboxPolicy.overrideOf(parent.session)).toBeUndefined()
+    let child: Agent | undefined
+    ctx.on('agent/created', ({ agent }) => {
+      if (agent !== parent) child = agent
+    })
+
+    const started = await ctx.subagents.startContinuable({
+      ...startSpec(parent),
+      peerCollaboration: true,
+    })
+    if (child === undefined) throw new Error('expected the continuable child to be created')
+    expect(ctx.sandboxPolicy.overrideOf(child.session)).toBe('workspace-write')
+    expect(ctx.approval.overrideOf(child.session)).toBe('ask')
+
+    await waitNoActivation(ctx, started.childId)
+    const loaded = await ctx.sessionPersistence.load(started.childId)
+    expect(effectiveSandboxMode(loaded.events)).toBe('workspace-write')
+    expect(effectiveApprovalPolicy(loaded.events)).toBe('ask')
+    const runtimeContext = loaded.events.find(
+      (event): event is SessionEvent<'user/message'> => event.type === 'user/message'
+        && event.data.source.kind === 'plugin'
+        && event.data.source.plugin === '@deepseek-ai/dsh-system-prompt',
+    )
+    const contextText = runtimeContext?.data.content
+      .flatMap(block => block.type === 'text' ? [block.text] : [])
+      .join('\n')
+    expect(contextText).toContain('Agent Teams teammate')
+    expect(contextText).not.toContain('cannot be widened from inside this session')
+  })
 })

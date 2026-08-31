@@ -386,6 +386,7 @@ export function apply(ctx: Context): void {
     children: {
       'conversation.chat.node': { kind: 'keyed', scope: 'session', inject: CHAT_NODE_INJECT },
       'conversation.message.images': { kind: 'single', scope: 'session' },
+      'conversation.chat.flow': { kind: 'single', scope: 'session' },
     },
     store: chatStore,
     inject: (sessionId: SessionId, actions: BoundActions<typeof chatStore>): ChatViewInjected => {
@@ -423,6 +424,10 @@ export function apply(ctx: Context): void {
               // Fork or child-rename failure keeps the source view untouched.
             })
         },
+        ...(() => {
+          const teamFlowChrome = ctx.get('teamFlowChrome')
+          return teamFlowChrome === undefined ? {} : { teamFlowChrome }
+        })(),
       }
     },
   }, ChatView)

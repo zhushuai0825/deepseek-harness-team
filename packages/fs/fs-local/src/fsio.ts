@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { chmod, link, lstat, mkdir, open, readFile, realpath, readdir, rename, rm, stat } from 'node:fs/promises'
 import type { BigIntStats, Dirent, Stats } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { TextDecoder } from 'node:util'
 import { FsError, FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import { copyFileDaclWin32, replaceFileWin32 } from './win32.ts'
@@ -135,6 +135,29 @@ export interface LocalDirEntry {
   size?: number
 }
 
+/** Trailing whitespace must not distinguish tool paths (mirrors workspace path canon). */
+const TRAILING_PATH_WHITESPACE = /[ \t\u00a0]+$/u
+
+/**
+ * Rewrite model paths that omit the leading slash on an absolute path, e.g.
+ * `Users/me/project/index.html` while cwd is `/Users/me/project`.
+ * @param cwd - session workspace root.
+ * @param path - raw tool-authored path.
+ * @returns path safe to pass to `resolve(cwd, ...)`.
+ */
+export function normalizeToolPath(cwd: string, path: string): string {
+  const trimmed = path.trim().replace(TRAILING_PATH_WHITESPACE, '')
+  if (trimmed.length === 0 || isAbsolute(trimmed) || /^[A-Za-z]:[/\\]/u.test(trimmed)) {
+    return trimmed
+  }
+  const asRootAbsolute = resolve(`/${trimmed.replaceAll('\\', '/')}`)
+  const rel = relative(resolve(cwd), asRootAbsolute)
+  if (rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)) {
+    return rel.replaceAll('\\', '/')
+  }
+  return trimmed
+}
+
 /**
  * Resolve a path to its absolute display path and realpath identity. For a missing target,
  * realpath the nearest existing ancestor and append the missing suffix, preserving identity
@@ -145,7 +168,7 @@ export interface LocalDirEntry {
  */
 export async function resolveLocalTarget(cwd: string, path: string): Promise<LocalTarget> {
   if (path.trim().length === 0) throw new FsError('file_path must be a non-empty string', 'FS_NOT_FOUND')
-  const displayPath = resolve(cwd, path)
+  const displayPath = resolve(cwd, normalizeToolPath(cwd, path))
   try {
     // Prefer the file's own realpath (resolves a symlinked file to its target).
     return { displayPath, targetKey: FsTargetKey(await realpath(displayPath)) }
