@@ -9,7 +9,7 @@ pipeline {
             }
         }
 
-        stage('Install & Test') {
+        stage('Test') {
             agent {
                 docker {
                     image 'node:22-bookworm'
@@ -18,12 +18,8 @@ pipeline {
             }
             steps {
                 sh 'node --version'
-                sh 'corepack enable'
-                sh 'corepack prepare pnpm@11.7.0 --activate'
-                sh 'pnpm --version'
-                // 先跑轻量测试，熟悉流程；完整 test 较慢可后续再加
-                sh 'pnpm install --frozen-lockfile'
-                sh 'pnpm run test:issue-management'
+                // 轻量测试，无需 pnpm install（完整 install 约 935 包，本地网络容易超时）
+                sh 'node .github/issue-management/policy.test.mjs'
             }
         }
     }
