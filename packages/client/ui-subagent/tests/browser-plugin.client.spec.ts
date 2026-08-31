@@ -164,6 +164,7 @@ describe('apply', () => {
     } | undefined
     if (tabInject === undefined) throw new Error('expected team-tabs inject')
     const tabActions = tabInject(sid('parent'))
+    if (tabActions === undefined) throw new Error('expected team-tabs actions')
     tabActions.showOverall(sid('parent'))
     tabActions.showMember()
     tabActions.openSession(sid('parent'))
